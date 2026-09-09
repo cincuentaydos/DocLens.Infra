@@ -25,25 +25,8 @@ variable "create_hosted_zone" {
   default     = true
 }
 
-variable "lambda_zip_path" {
-  description = <<-EOT
-    Path to the Lambda deployment ZIP shared by the API, Processor, and OCR
-    result functions (see modules/processing).
-    Build with: dotnet publish src/DocLens.Lambda -c Release -o /tmp/lambda-out
-    then: zip -j /tmp/doclens-lambda.zip /tmp/lambda-out/*
-  EOT
-  type        = string
-  default     = "../../src/DocLens.Lambda/bin/Release/net10.0/linux-x64/publish/doclens-lambda.zip"
-}
-
 variable "embedding_model_id" {
-  description = "Bedrock embedding model for the Knowledge Base (ADR-001)."
+  description = "Bedrock embedding model for the Knowledge Base (ADR-001). Must match the value DocLens.Lambda.Template's processing module uses to build documents — see README.md \"Cross-repo wiring\"."
   type        = string
   default     = "amazon.titan-embed-text-v2:0"
-}
-
-variable "chat_model_id" {
-  description = "Bedrock Claude model for semantic extraction, chat and drafting."
-  type        = string
-  default     = "anthropic.claude-3-5-sonnet-20241022-v2:0"
 }

@@ -53,6 +53,29 @@ provider "aws" {
 
 locals {
   site_fqdn = var.environment == "prod" ? var.domain_name : "${var.environment}.${var.domain_name}"
+
+  # Same deterministic name bootstrap/main.tf gives the shared state bucket —
+  # DocLens.Lambda.Template's "processing" module writes its own state into
+  # this same bucket under a different key (see README's cross-repo section).
+  state_bucket = "doclens-terraform-state-${data.aws_caller_identity.current.account_id}"
+}
+
+data "aws_caller_identity" "current" {}
+
+# Reads DocLens.Lambda.Template's "processing" module state for the one
+# value edge/cloudfront.tf needs as a custom origin: the API Gateway invoke
+# URL. This is the only cross-repo dependency in this direction — everything
+# else (document_bucket_arn, aurora_cluster_arn, user_pool_*) flows the other
+# way, from this repo's outputs.tf into DocLens.Lambda.Template's own
+# terraform_remote_state read. See README.md "Cross-repo wiring".
+data "terraform_remote_state" "lambda" {
+  backend = "s3"
+
+  config = {
+    bucket = local.state_bucket
+    key    = "lambda-processing/${var.environment}/terraform.tfstate"
+    region = var.aws_region
+  }
 }
 
 module "network" {
@@ -78,20 +101,6 @@ module "documents" {
   frontend_origins = ["https://${local.site_fqdn}"]
 }
 
-module "processing" {
-  source              = "./modules/processing"
-  environment         = var.environment
-  document_bucket_arn = module.documents.bucket_arn
-  document_bucket_id  = module.documents.bucket_id
-  aurora_cluster_arn  = module.data.cluster_arn
-  aurora_secret_arn   = module.data.master_user_secret_arn
-  user_pool_client_id = module.auth.user_pool_client_id
-  user_pool_endpoint  = module.auth.user_pool_endpoint
-  lambda_zip_path     = var.lambda_zip_path
-  embedding_model_id  = var.embedding_model_id
-  chat_model_id       = var.chat_model_id
-}
-
 module "knowledge_base" {
   source              = "./modules/knowledge_base"
   environment         = var.environment
@@ -111,5 +120,5 @@ module "edge" {
   environment        = var.environment
   domain_name        = var.domain_name
   create_hosted_zone = var.create_hosted_zone
-  api_endpoint       = module.processing.api_endpoint
+  api_endpoint       = data.terraform_remote_state.lambda.outputs.api_endpoint
 }

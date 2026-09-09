@@ -1,16 +1,20 @@
 # One-time bootstrap for the Terraform remote state backend.
 #
 # This config uses LOCAL state on purpose — it creates the S3 bucket and
-# DynamoDB lock table that the root module's "s3" backend depends on, so it
-# cannot itself depend on that backend (chicken-and-egg).
+# DynamoDB lock table that every other Terraform root in the DocLens
+# organization depends on (this repo's root module, this repo's governance/,
+# and DocLens.Lambda.Template's infra/terraform/), so it cannot itself
+# depend on that backend (chicken-and-egg). See README.md "Cross-repo
+# wiring" for the full state layout.
 #
 # Usage (once per AWS account, run manually with your own credentials):
-#   cd infra/terraform/bootstrap
+#   cd bootstrap
 #   terraform init
 #   terraform apply
 #
-# After this succeeds, the root module's backend "s3" block in ../main.tf
-# points at the bucket/table created here.
+# After this succeeds, every other root's backend "s3" block points at the
+# bucket/table created here (see each root's own header comment for its
+# exact -backend-config).
 
 terraform {
   required_version = ">= 1.9"
