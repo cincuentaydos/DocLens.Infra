@@ -1,7 +1,11 @@
 environment = "sbx"
 aws_region  = "eu-west-1"
 
-# Fill in once you've bought the domain (see ADR-009 / infra/README.md).
-# sbx will be served at "sbx.<domain_name>".
-domain_name        = "REPLACE_ME.example"
-create_hosted_zone = true
+# Domain registration is stuck on an AWS account-verification hold
+# (2026-09-10, support case open) — enable_custom_domain=false so edge
+# stands up on CloudFront's own domain in the meantime. Flip this to true
+# (and fill in domain_name for real) once the domain is actually
+# registered and its nameservers point at this zone.
+domain_name          = "doclens.org"
+create_hosted_zone   = true
+enable_custom_domain = false

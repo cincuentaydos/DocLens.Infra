@@ -58,10 +58,27 @@ resource "aws_iam_role_policy" "kb" {
         Resource = var.aurora_cluster_arn
       },
       {
+        # Bedrock validates the RDS-backed storage config at knowledge-base
+        # creation time by describing the cluster — separate from (and in
+        # addition to) the rds-data:* Data API actions above.
+        Sid      = "AuroraDescribe"
+        Effect   = "Allow"
+        Action   = ["rds:DescribeDBClusters"]
+        Resource = var.aurora_cluster_arn
+      },
+      {
         Sid      = "AuroraSecret"
         Effect   = "Allow"
         Action   = ["secretsmanager:GetSecretValue"]
         Resource = var.aurora_secret_arn
+      },
+      {
+        # Needed for both S3Read (document bucket SSE-KMS) and AuroraSecret
+        # (the master user secret is also encrypted under this same CMK).
+        Sid      = "Kms"
+        Effect   = "Allow"
+        Action   = ["kms:Decrypt"]
+        Resource = var.kms_key_arn
       }
     ]
   })

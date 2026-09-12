@@ -10,10 +10,15 @@ variable "security_group_id" {
   type = string
 }
 
+variable "kms_key_arn" {
+  description = "CMK for Aurora storage encryption and the managed master user secret (modules/kms)."
+  type        = string
+}
+
 variable "engine_version" {
   description = "Aurora PostgreSQL engine version. Must support the pgvector extension (see ADR-008) — verify with `aws rds describe-db-engine-versions --engine aurora-postgresql` before applying."
   type        = string
-  default     = "16.6"
+  default     = "16.10"
 }
 
 variable "min_capacity" {

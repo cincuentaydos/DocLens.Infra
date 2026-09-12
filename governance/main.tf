@@ -1,0 +1,260 @@
+# Account-level IAM guardrails — see README.md for why this is a separate
+# Terraform root (own state, own apply cadence) from ../main.tf.
+#
+# Single AWS account for V1, so this state is account-wide, not split by
+# environment like the app stack's envs/sbx.tfvars / envs/prod.tfvars.
+
+terraform {
+  required_version = ">= 1.9"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+    tls = {
+      source  = "hashicorp/tls"
+      version = "~> 4.0"
+    }
+  }
+
+  # Same shared state bucket ../bootstrap/ creates, own key — no per-env
+  # split (see header comment above):
+  #   terraform init \
+  #     -backend-config="bucket=doclens-terraform-state-<ACCOUNT_ID>" \
+  #     -backend-config="key=governance/terraform.tfstate" \
+  #     -backend-config="region=eu-west-1" \
+  #     -backend-config="dynamodb_table=doclens-terraform-locks" \
+  #     -backend-config="encrypt=true"
+  backend "s3" {}
+}
+
+provider "aws" {
+  region = var.aws_region
+
+  default_tags {
+    tags = {
+      Project   = "DocLens"
+      ManagedBy = "terraform"
+    }
+  }
+}
+
+# --- Developers group ---
+#
+# Broad access (AdministratorAccess) so day-to-day work — deploying via
+# Terraform, poking around any AWS service — has no friction, capped by two
+# explicit-Deny guardrails below. An explicit Deny always overrides an Allow
+# from any attached policy, including AdministratorAccess, regardless of
+# attachment order.
+
+resource "aws_iam_group" "developers" {
+  name = "doclens-developers"
+}
+
+resource "aws_iam_group_policy_attachment" "developers_admin" {
+  group      = aws_iam_group.developers.name
+  policy_arn = "arn:aws:iam::aws:policy/AdministratorAccess"
+}
+
+resource "aws_iam_group_policy" "developers_guardrail" {
+  name  = "doclens-developers-guardrail"
+  group = aws_iam_group.developers.name
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        # The classic IAM privilege-escalation vectors: creating a new
+        # identity, attaching/writing a policy, creating a role with a
+        # favorable trust policy. Access-key management is intentionally
+        # NOT in this list — scoping it to "own key only" needs resource
+        # conditions that are easy to get subtly wrong, and access keys
+        # alone don't grant new permissions the way a policy/role does.
+        Sid    = "DenyIamPrivilegeEscalation"
+        Effect = "Deny"
+        Action = [
+          "iam:CreateUser",
+          "iam:DeleteUser",
+          "iam:CreateGroup",
+          "iam:DeleteGroup",
+          "iam:AddUserToGroup",
+          "iam:RemoveUserFromGroup",
+          "iam:CreateRole",
+          "iam:DeleteRole",
+          "iam:UpdateAssumeRolePolicy",
+          "iam:CreatePolicy",
+          "iam:CreatePolicyVersion",
+          "iam:SetDefaultPolicyVersion",
+          "iam:DeletePolicy",
+          "iam:DeletePolicyVersion",
+          "iam:AttachUserPolicy",
+          "iam:DetachUserPolicy",
+          "iam:PutUserPolicy",
+          "iam:DeleteUserPolicy",
+          "iam:AttachGroupPolicy",
+          "iam:DetachGroupPolicy",
+          "iam:PutGroupPolicy",
+          "iam:DeleteGroupPolicy",
+          "iam:AttachRolePolicy",
+          "iam:DetachRolePolicy",
+          "iam:PutRolePolicy",
+          "iam:DeleteRolePolicy"
+        ]
+        Resource = "*"
+      },
+      {
+        Sid    = "DenyBillingAndAccount"
+        Effect = "Deny"
+        Action = [
+          "aws-portal:*",
+          "account:CloseAccount",
+          "account:PutContactInformation",
+          "account:PutChallengeQuestions",
+          "organizations:*",
+          "budgets:ModifyBudget",
+          "budgets:DeleteBudget"
+        ]
+        Resource = "*"
+      },
+      {
+        # Same spirit as the two guardrails above, different trigger: if
+        # MFA isn't present on the session, only allow the handful of
+        # actions needed to set MFA up (or manage your own password) —
+        # everything else is denied. This is AWS's own documented pattern
+        # for "force MFA" (see the IAM user guide's example policy of the
+        # same name).
+        Sid    = "DenyAllExceptSelfServiceWithoutMfa"
+        Effect = "Deny"
+        NotAction = [
+          "iam:CreateVirtualMFADevice",
+          "iam:EnableMFADevice",
+          "iam:ResyncMFADevice",
+          "iam:DeactivateMFADevice",
+          "iam:ListMFADevices",
+          "iam:ListVirtualMFADevices",
+          "iam:GetUser",
+          "iam:ChangePassword",
+          "iam:GetAccountPasswordPolicy",
+          "sts:GetSessionToken"
+        ]
+        Resource = "*"
+        Condition = {
+          BoolIfExists = { "aws:MultiFactorAuthPresent" = "false" }
+        }
+      }
+    ]
+  })
+}
+
+# --- Developer users ---
+#
+# Identity + group membership only — no login profile, no access key.
+# Provisioning actual credentials (console password or access key) for each
+# person is a manual console step by an admin, same flow used for the
+# initial admin user — keeps secrets out of Terraform state entirely.
+
+resource "aws_iam_user" "developers" {
+  for_each = toset(var.developer_usernames)
+  name     = each.value
+}
+
+resource "aws_iam_user_group_membership" "developers" {
+  for_each = aws_iam_user.developers
+  user     = each.value.name
+  groups   = [aws_iam_group.developers.name]
+}
+
+# --- GitHub Actions OIDC ---
+#
+# Lets GitHub Actions workflows assume IAM roles by presenting a short-lived
+# OIDC token instead of long-lived AWS access keys stored as repo secrets
+# (architecture.md's documented CI/CD pattern). Account-level, singleton —
+# AWS allows only one provider per issuer URL per account — so this lives
+# here even though the roles that trust it (below) are added incrementally,
+# one per repo/environment, as each one's deploy pipeline is built.
+
+data "tls_certificate" "github_actions" {
+  url = "https://token.actions.githubusercontent.com/.well-known/openid-configuration"
+}
+
+resource "aws_iam_openid_connect_provider" "github_actions" {
+  url             = "https://token.actions.githubusercontent.com"
+  client_id_list  = ["sts.amazonaws.com"]
+  thumbprint_list = [data.tls_certificate.github_actions.certificates[0].sha1_fingerprint]
+}
+
+# --- DocLens.Web.Template CD -> sbx ---
+#
+# Reads the frontend bucket + CloudFront distribution this role needs to be
+# scoped to from ../main.tf's state — same shared state bucket, different
+# key, same pattern DocLens.Lambda.Template uses to read this repo's state
+# (see ../README.md "Cross-repo wiring"), just within this one repo instead
+# of across two.
+
+data "aws_caller_identity" "current" {}
+
+locals {
+  state_bucket = "doclens-terraform-state-${data.aws_caller_identity.current.account_id}"
+}
+
+data "terraform_remote_state" "infra_sbx" {
+  backend = "s3"
+
+  config = {
+    bucket = local.state_bucket
+    key    = "infra/sbx/terraform.tfstate"
+    region = var.aws_region
+  }
+}
+
+resource "aws_iam_role" "github_actions_web_deploy_sbx" {
+  name = "doclens-github-actions-web-deploy-sbx"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Federated = aws_iam_openid_connect_provider.github_actions.arn }
+      Action    = "sts:AssumeRoleWithWebIdentity"
+      Condition = {
+        StringEquals = {
+          "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+        }
+        StringLike = {
+          # Any ref (branch/tag/PR) on this specific repo. Tighten to
+          # "repo:${var.github_org}/DocLens.Web.Template:ref:refs/heads/main"
+          # once the deploy branch strategy is settled and PR-triggered
+          # deploys are no longer wanted.
+          "token.actions.githubusercontent.com:sub" = "repo:${var.github_org}/DocLens.Web.Template:*"
+        }
+      }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "github_actions_web_deploy_sbx" {
+  name = "doclens-github-actions-web-deploy-sbx"
+  role = aws_iam_role.github_actions_web_deploy_sbx.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "S3Deploy"
+        Effect = "Allow"
+        Action = ["s3:PutObject", "s3:DeleteObject", "s3:ListBucket"]
+        Resource = [
+          data.terraform_remote_state.infra_sbx.outputs.frontend_bucket_arn,
+          "${data.terraform_remote_state.infra_sbx.outputs.frontend_bucket_arn}/*"
+        ]
+      },
+      {
+        Sid      = "CloudFrontInvalidate"
+        Effect   = "Allow"
+        Action   = ["cloudfront:CreateInvalidation"]
+        Resource = data.terraform_remote_state.infra_sbx.outputs.cloudfront_distribution_arn
+      }
+    ]
+  })
+}

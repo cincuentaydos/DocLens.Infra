@@ -22,8 +22,10 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "documents" {
 
   rule {
     apply_server_side_encryption_by_default {
-      sse_algorithm = "AES256"
+      sse_algorithm     = "aws:kms"
+      kms_master_key_id = var.kms_key_arn
     }
+    bucket_key_enabled = true
   }
 }
 
@@ -111,6 +113,26 @@ resource "aws_iam_role_policy" "guardduty_malware_protection" {
         Effect   = "Allow"
         Action   = ["s3:ListBucket"]
         Resource = aws_s3_bucket.documents.arn
+      },
+      {
+        # GuardDuty configures the bucket's EventBridge notification itself
+        # as part of enabling malware protection — without these it fails
+        # with "does not have the required S3 bucket notification
+        # permissions to verify and enable S3 EventBridge event delivery."
+        Sid      = "S3Notification"
+        Effect   = "Allow"
+        Action   = ["s3:GetBucketNotification", "s3:PutBucketNotification"]
+        Resource = aws_s3_bucket.documents.arn
+      },
+      {
+        # GuardDuty also creates/manages the EventBridge rule that carries
+        # scan-result events — without these it fails with "does not have
+        # the required EventBridge PutRule and PutTargets permissions to
+        # create a Managed Rule."
+        Sid      = "EventBridgeManagedRule"
+        Effect   = "Allow"
+        Action   = ["events:PutRule", "events:PutTargets"]
+        Resource = "*"
       }
     ]
   })

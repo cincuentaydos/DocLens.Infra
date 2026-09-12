@@ -4,20 +4,26 @@ locals {
 }
 
 resource "aws_route53_zone" "main" {
-  count = var.create_hosted_zone ? 1 : 0
+  count = var.enable_custom_domain && var.create_hosted_zone ? 1 : 0
   name  = var.domain_name
 }
 
 data "aws_route53_zone" "existing" {
-  count = var.create_hosted_zone ? 0 : 1
+  count = var.enable_custom_domain && !var.create_hosted_zone ? 1 : 0
   name  = var.domain_name
 }
 
 locals {
-  zone_id = var.create_hosted_zone ? aws_route53_zone.main[0].zone_id : data.aws_route53_zone.existing[0].zone_id
+  zone_id = (
+    var.enable_custom_domain
+    ? (var.create_hosted_zone ? aws_route53_zone.main[0].zone_id : data.aws_route53_zone.existing[0].zone_id)
+    : null
+  )
 }
 
 resource "aws_acm_certificate" "site" {
+  count = var.enable_custom_domain ? 1 : 0
+
   provider          = aws.us_east_1
   domain_name       = local.fqdn
   validation_method = "DNS"
@@ -28,13 +34,13 @@ resource "aws_acm_certificate" "site" {
 }
 
 resource "aws_route53_record" "cert_validation" {
-  for_each = {
-    for dvo in aws_acm_certificate.site.domain_validation_options : dvo.domain_name => {
+  for_each = var.enable_custom_domain ? {
+    for dvo in aws_acm_certificate.site[0].domain_validation_options : dvo.domain_name => {
       name   = dvo.resource_record_name
       type   = dvo.resource_record_type
       record = dvo.resource_record_value
     }
-  }
+  } : {}
 
   zone_id = local.zone_id
   name    = each.value.name
@@ -44,12 +50,16 @@ resource "aws_route53_record" "cert_validation" {
 }
 
 resource "aws_acm_certificate_validation" "site" {
+  count = var.enable_custom_domain ? 1 : 0
+
   provider                = aws.us_east_1
-  certificate_arn         = aws_acm_certificate.site.arn
+  certificate_arn         = aws_acm_certificate.site[0].arn
   validation_record_fqdns = [for r in aws_route53_record.cert_validation : r.fqdn]
 }
 
 resource "aws_route53_record" "site" {
+  count = var.enable_custom_domain ? 1 : 0
+
   zone_id = local.zone_id
   name    = local.fqdn
   type    = "A"

@@ -6,7 +6,7 @@ locals {
 
 resource "aws_cloudfront_distribution" "site" {
   enabled             = true
-  aliases             = [local.fqdn]
+  aliases             = var.enable_custom_domain ? [local.fqdn] : []
   default_root_object = "index.html"
   web_acl_id          = aws_wafv2_web_acl.cloudfront.arn
 
@@ -72,9 +72,22 @@ resource "aws_cloudfront_distribution" "site" {
     }
   }
 
-  viewer_certificate {
-    acm_certificate_arn      = aws_acm_certificate_validation.site.certificate_arn
-    ssl_support_method       = "sni-only"
-    minimum_protocol_version = "TLSv1.2_2021"
+  # Exactly one of these two dynamic blocks produces a viewer_certificate,
+  # depending on enable_custom_domain — Terraform requires the block, but
+  # its shape differs (ACM cert vs. CloudFront's own default cert).
+  dynamic "viewer_certificate" {
+    for_each = var.enable_custom_domain ? [1] : []
+    content {
+      acm_certificate_arn      = aws_acm_certificate_validation.site[0].certificate_arn
+      ssl_support_method       = "sni-only"
+      minimum_protocol_version = "TLSv1.2_2021"
+    }
+  }
+
+  dynamic "viewer_certificate" {
+    for_each = var.enable_custom_domain ? [] : [1]
+    content {
+      cloudfront_default_certificate = true
+    }
   }
 }

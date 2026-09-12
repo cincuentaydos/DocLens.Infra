@@ -13,6 +13,12 @@ variable "create_hosted_zone" {
   default     = true
 }
 
+variable "enable_custom_domain" {
+  description = "false: skip the ACM certificate and Route 53 record entirely, and serve straight off CloudFront's own *.cloudfront.net domain (site_url/name_servers reflect this) — for standing up the stack before a domain is registered. true (the steady state): domain_name must resolve to a real, controllable domain, since the ACM certificate blocks on DNS validation."
+  type        = bool
+  default     = true
+}
+
 variable "api_endpoint" {
   description = "Invoke URL of the HTTP API (modules.processing.api_endpoint) — used as a CloudFront custom origin."
   type        = string

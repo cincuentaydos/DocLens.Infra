@@ -1,7 +1,8 @@
 environment = "prod"
 aws_region  = "eu-west-1"
 
-# Fill in once you've bought the domain (see ADR-009 / infra/README.md).
-# prod is served at the bare domain_name.
-domain_name        = "REPLACE_ME.example"
-create_hosted_zone = true
+# Same domain-registration hold as sbx (see envs/sbx.tfvars) — not
+# deploying prod yet regardless, but keeping this consistent.
+domain_name          = "doclens.org"
+create_hosted_zone   = true
+enable_custom_domain = false

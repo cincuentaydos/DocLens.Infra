@@ -36,7 +36,7 @@ resource "aws_db_subnet_group" "aurora" {
 
 resource "aws_security_group" "aurora" {
   name        = "doclens-aurora-${var.environment}"
-  description = "Aurora cluster security group — Data API access does not require inbound rules from Lambda."
+  description = "Aurora cluster security group - Data API access does not require inbound rules from Lambda."
   vpc_id      = aws_vpc.main.id
 
   # No ingress rules: the RDS Data API is invoked over the AWS API plane,

@@ -88,17 +88,29 @@ module "auth" {
   environment = var.environment
 }
 
+module "kms" {
+  source      = "./modules/kms"
+  environment = var.environment
+}
+
 module "data" {
   source               = "./modules/data"
   environment          = var.environment
   db_subnet_group_name = module.network.db_subnet_group_name
   security_group_id    = module.network.aurora_security_group_id
+  kms_key_arn          = module.kms.key_arn
 }
 
 module "documents" {
-  source           = "./modules/documents"
-  environment      = var.environment
-  frontend_origins = ["https://${local.site_fqdn}"]
+  source      = "./modules/documents"
+  environment = var.environment
+  # Must match wherever the frontend is actually served from, for the
+  # presigned-PUT CORS check (ADR-005) — the real fqdn once a domain is
+  # attached, CloudFront's own default domain until then (enable_custom_domain).
+  frontend_origins = [
+    var.enable_custom_domain ? "https://${local.site_fqdn}" : "https://${module.edge.cloudfront_domain_name}"
+  ]
+  kms_key_arn = module.kms.key_arn
 }
 
 module "knowledge_base" {
@@ -109,6 +121,7 @@ module "knowledge_base" {
   aurora_secret_arn   = module.data.master_user_secret_arn
   database_name       = module.data.database_name
   embedding_model_id  = var.embedding_model_id
+  kms_key_arn         = module.kms.key_arn
 }
 
 module "edge" {
@@ -117,8 +130,9 @@ module "edge" {
     aws           = aws
     aws.us_east_1 = aws.us_east_1
   }
-  environment        = var.environment
-  domain_name        = var.domain_name
-  create_hosted_zone = var.create_hosted_zone
-  api_endpoint       = data.terraform_remote_state.lambda.outputs.api_endpoint
+  environment          = var.environment
+  domain_name          = var.domain_name
+  create_hosted_zone   = var.create_hosted_zone
+  enable_custom_domain = var.enable_custom_domain
+  api_endpoint         = data.terraform_remote_state.lambda.outputs.api_endpoint
 }

@@ -47,3 +47,26 @@ output "aurora_secret_arn" {
 output "knowledge_base_id" {
   value = module.knowledge_base.knowledge_base_id
 }
+
+output "frontend_bucket_id" {
+  description = "Consumed by DocLens.Web.Template's CD workflow (GitHub Actions) via terraform_remote_state, through the deploy role in governance/ — see that directory's main.tf."
+  value       = module.edge.frontend_bucket_id
+}
+
+output "frontend_bucket_arn" {
+  value = module.edge.frontend_bucket_arn
+}
+
+output "cloudfront_distribution_id" {
+  description = "Consumed by DocLens.Web.Template's CD workflow for cache invalidation after each deploy."
+  value       = module.edge.cloudfront_distribution_id
+}
+
+output "cloudfront_distribution_arn" {
+  value = module.edge.cloudfront_distribution_arn
+}
+
+output "kms_key_arn" {
+  description = "CMK for Aurora + the document bucket (modules/kms). Consumed by DocLens.Lambda.Template's processing module via terraform_remote_state — see README.md \"Cross-repo wiring\"."
+  value       = module.kms.key_arn
+}

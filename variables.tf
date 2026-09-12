@@ -25,6 +25,12 @@ variable "create_hosted_zone" {
   default     = true
 }
 
+variable "enable_custom_domain" {
+  description = "false: edge serves off CloudFront's own *.cloudfront.net domain, no ACM cert / Route 53 record — for standing up the stack before domain_name is a real, registered domain. See modules/edge/variables.tf."
+  type        = bool
+  default     = true
+}
+
 variable "embedding_model_id" {
   description = "Bedrock embedding model for the Knowledge Base (ADR-001). Must match the value DocLens.Lambda.Template's processing module uses to build documents — see README.md \"Cross-repo wiring\"."
   type        = string

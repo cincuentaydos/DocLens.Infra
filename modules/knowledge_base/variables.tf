@@ -18,6 +18,11 @@ variable "database_name" {
   type = string
 }
 
+variable "kms_key_arn" {
+  description = "CMK the document bucket and Aurora secret are encrypted with (modules/kms) — the kb role needs kms:Decrypt on it to read both."
+  type        = string
+}
+
 variable "embedding_model_id" {
   type = string
 }

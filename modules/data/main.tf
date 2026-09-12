@@ -19,19 +19,21 @@ resource "aws_rds_cluster" "aurora" {
   engine_mode    = "provisioned"
   engine_version = var.engine_version
 
-  database_name               = "doclens"
-  master_username             = "doclens_admin"
-  manage_master_user_password = true
-  enable_http_endpoint        = true # RDS Data API
-  db_subnet_group_name        = var.db_subnet_group_name
-  vpc_security_group_ids      = [var.security_group_id]
-  storage_encrypted           = true
-  deletion_protection         = var.environment == "prod"
-  skip_final_snapshot         = var.environment != "prod"
-  final_snapshot_identifier   = var.environment == "prod" ? "doclens-${var.environment}-final" : null
-  backup_retention_period     = var.environment == "prod" ? 7 : 1
-  preferred_backup_window     = "03:00-04:00"
-  apply_immediately           = var.environment != "prod"
+  database_name                 = "doclens"
+  master_username               = "doclens_admin"
+  manage_master_user_password   = true
+  master_user_secret_kms_key_id = var.kms_key_arn
+  enable_http_endpoint          = true # RDS Data API
+  db_subnet_group_name          = var.db_subnet_group_name
+  vpc_security_group_ids        = [var.security_group_id]
+  storage_encrypted             = true
+  kms_key_id                    = var.kms_key_arn
+  deletion_protection           = var.environment == "prod"
+  skip_final_snapshot           = var.environment != "prod"
+  final_snapshot_identifier     = var.environment == "prod" ? "doclens-${var.environment}-final" : null
+  backup_retention_period       = var.environment == "prod" ? 7 : 1
+  preferred_backup_window       = "03:00-04:00"
+  apply_immediately             = var.environment != "prod"
 
   serverlessv2_scaling_configuration {
     min_capacity = var.min_capacity
