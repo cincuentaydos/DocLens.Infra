@@ -15,4 +15,10 @@ override.tf.json
 *_override.tf
 *_override.tf.json
 
+# Terraform plan output — a point-in-time binary that can contain
+# unmasked sensitive values, never commit
+tfplan
+tfplan.*
+*.tfplan
+
 # NOTE: .terraform.lock.hcl SHOULD be committed — it locks provider versions

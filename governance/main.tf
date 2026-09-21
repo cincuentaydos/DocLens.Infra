@@ -208,6 +208,80 @@ data "terraform_remote_state" "infra_sbx" {
   }
 }
 
+# --- DocLens.Lambda.Template CD -> sbx ---
+#
+# Same pattern as the web deploy role below, reading DocLens.Lambda.Template's
+# own state (a different repo, same shared state bucket) for the three
+# Lambda function ARNs this role needs to be scoped to.
+
+data "terraform_remote_state" "lambda_sbx" {
+  backend = "s3"
+
+  config = {
+    bucket = local.state_bucket
+    key    = "lambda-processing/sbx/terraform.tfstate"
+    region = var.aws_region
+  }
+}
+
+resource "aws_iam_role" "github_actions_lambda_deploy_sbx" {
+  name = "doclens-github-actions-lambda-deploy-sbx"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Federated = aws_iam_openid_connect_provider.github_actions.arn }
+      Action    = "sts:AssumeRoleWithWebIdentity"
+      Condition = {
+        StringEquals = {
+          "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+        }
+        StringLike = {
+          "token.actions.githubusercontent.com:sub" = "repo:${var.github_org}/DocLens.Lambda.Template:*"
+        }
+      }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "github_actions_lambda_deploy_sbx" {
+  name = "doclens-github-actions-lambda-deploy-sbx"
+  role = aws_iam_role.github_actions_lambda_deploy_sbx.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        # UpdateFunctionCode only — this pipeline deploys code, not
+        # infrastructure. Route/IAM/queue changes still go through a
+        # reviewed `terraform apply` in DocLens.Lambda.Template's own
+        # infra/terraform (architecture.md's documented split).
+        Sid    = "LambdaCodeDeploy"
+        Effect = "Allow"
+        Action = ["lambda:UpdateFunctionCode", "lambda:GetFunction"]
+        Resource = [
+          data.terraform_remote_state.lambda_sbx.outputs.api_lambda_arn,
+          data.terraform_remote_state.lambda_sbx.outputs.processor_lambda_arn,
+          data.terraform_remote_state.lambda_sbx.outputs.ocr_result_lambda_arn
+        ]
+      },
+      {
+        # Stages the CI-built package before UpdateFunctionCode reads it —
+        # see infra/terraform/modules/processing/artifacts.tf for why a
+        # self-contained .NET build needs this instead of a direct upload.
+        # GetObject is needed too: Lambda's UpdateFunctionCode fetches the
+        # object using this same caller's authorization, not its own
+        # execution role.
+        Sid      = "StageArtifact"
+        Effect   = "Allow"
+        Action   = ["s3:PutObject", "s3:GetObject"]
+        Resource = "${data.terraform_remote_state.lambda_sbx.outputs.artifacts_bucket_arn}/ci/*"
+      }
+    ]
+  })
+}
+
 resource "aws_iam_role" "github_actions_web_deploy_sbx" {
   name = "doclens-github-actions-web-deploy-sbx"
 
