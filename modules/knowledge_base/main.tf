@@ -37,10 +37,14 @@ resource "aws_iam_role_policy" "kb" {
     Version = "2012-10-17"
     Statement = [
       {
+        # Scoped to the redacted-content bucket ONLY (ADR-014) — this role
+        # must never be able to read doclens-documents-{env} (the originals,
+        # with PII in the clear). That's what makes "the KB never sees PII"
+        # an IAM guarantee, not a convention.
         Sid      = "S3Read"
         Effect   = "Allow"
         Action   = ["s3:GetObject", "s3:ListBucket"]
-        Resource = [var.document_bucket_arn, "${var.document_bucket_arn}/*"]
+        Resource = [var.kb_source_bucket_arn, "${var.kb_source_bucket_arn}/*"]
       },
       {
         Sid      = "Embed"
@@ -119,13 +123,14 @@ resource "aws_bedrockagent_knowledge_base" "documents" {
 
 resource "aws_bedrockagent_data_source" "documents" {
   knowledge_base_id = aws_bedrockagent_knowledge_base.documents.id
-  name              = "doclens-documents-source-${var.environment}"
+  name              = "doclens-kb-source-${var.environment}"
 
   data_source_configuration {
     type = "S3"
 
     s3_configuration {
-      bucket_arn = var.document_bucket_arn
+      # ADR-014: only the redacted-content bucket, never doclens-documents.
+      bucket_arn = var.kb_source_bucket_arn
     }
   }
 }

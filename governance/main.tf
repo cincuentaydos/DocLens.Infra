@@ -188,7 +188,7 @@ resource "aws_iam_openid_connect_provider" "github_actions" {
 #
 # Reads the frontend bucket + CloudFront distribution this role needs to be
 # scoped to from ../main.tf's state — same shared state bucket, different
-# key, same pattern DocLens.Lambda.Template uses to read this repo's state
+# key, same pattern DocLens.Backend uses to read this repo's state
 # (see ../README.md "Cross-repo wiring"), just within this one repo instead
 # of across two.
 
@@ -208,9 +208,9 @@ data "terraform_remote_state" "infra_sbx" {
   }
 }
 
-# --- DocLens.Lambda.Template CD -> sbx ---
+# --- DocLens.Backend CD -> sbx ---
 #
-# Same pattern as the web deploy role below, reading DocLens.Lambda.Template's
+# Same pattern as the web deploy role below, reading DocLens.Backend's
 # own state (a different repo, same shared state bucket) for the three
 # Lambda function ARNs this role needs to be scoped to.
 
@@ -238,7 +238,7 @@ resource "aws_iam_role" "github_actions_lambda_deploy_sbx" {
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
         }
         StringLike = {
-          "token.actions.githubusercontent.com:sub" = "repo:${var.github_org}/DocLens.Lambda.Template:*"
+          "token.actions.githubusercontent.com:sub" = "repo:${var.github_org}/DocLens.Backend:*"
         }
       }
     }]
@@ -255,15 +255,17 @@ resource "aws_iam_role_policy" "github_actions_lambda_deploy_sbx" {
       {
         # UpdateFunctionCode only — this pipeline deploys code, not
         # infrastructure. Route/IAM/queue changes still go through a
-        # reviewed `terraform apply` in DocLens.Lambda.Template's own
+        # reviewed `terraform apply` in DocLens.Backend's own
         # infra/terraform (architecture.md's documented split).
         Sid    = "LambdaCodeDeploy"
         Effect = "Allow"
         Action = ["lambda:UpdateFunctionCode", "lambda:GetFunction"]
         Resource = [
           data.terraform_remote_state.lambda_sbx.outputs.api_lambda_arn,
-          data.terraform_remote_state.lambda_sbx.outputs.processor_lambda_arn,
-          data.terraform_remote_state.lambda_sbx.outputs.ocr_result_lambda_arn
+          data.terraform_remote_state.lambda_sbx.outputs.extraction_worker_lambda_arn,
+          data.terraform_remote_state.lambda_sbx.outputs.textract_bridge_lambda_arn,
+          data.terraform_remote_state.lambda_sbx.outputs.review_worker_lambda_arn,
+          data.terraform_remote_state.lambda_sbx.outputs.sync_worker_lambda_arn
         ]
       },
       {
@@ -277,6 +279,27 @@ resource "aws_iam_role_policy" "github_actions_lambda_deploy_sbx" {
         Effect   = "Allow"
         Action   = ["s3:PutObject", "s3:GetObject"]
         Resource = "${data.terraform_remote_state.lambda_sbx.outputs.artifacts_bucket_arn}/ci/*"
+      },
+      {
+        # DocLens.Backend/migrations/run-migrations.sh, run as a cd.yml step
+        # before the Lambda code deploy — same RDS Data API access pattern
+        # the Lambdas themselves use (ADR-008, no VPC networking).
+        Sid    = "RunMigrations"
+        Effect = "Allow"
+        Action = [
+          "rds-data:ExecuteStatement",
+          "rds-data:BatchExecuteStatement",
+          "rds-data:BeginTransaction",
+          "rds-data:CommitTransaction",
+          "rds-data:RollbackTransaction"
+        ]
+        Resource = data.terraform_remote_state.infra_sbx.outputs.aurora_cluster_arn
+      },
+      {
+        Sid      = "RunMigrationsSecret"
+        Effect   = "Allow"
+        Action   = ["secretsmanager:GetSecretValue"]
+        Resource = data.terraform_remote_state.infra_sbx.outputs.aurora_secret_arn
       }
     ]
   })

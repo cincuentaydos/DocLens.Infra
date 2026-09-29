@@ -12,6 +12,6 @@ output "github_actions_web_deploy_sbx_role_arn" {
 }
 
 output "github_actions_lambda_deploy_sbx_role_arn" {
-  description = "Set as the AWS_ROLE_ARN variable on DocLens.Lambda.Template's GitHub \"sbx\" environment."
+  description = "Set as the AWS_ROLE_ARN variable on DocLens.Backend's GitHub \"sbx\" environment."
   value       = aws_iam_role.github_actions_lambda_deploy_sbx.arn
 }

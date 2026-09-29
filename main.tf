@@ -55,18 +55,18 @@ locals {
   site_fqdn = var.environment == "prod" ? var.domain_name : "${var.environment}.${var.domain_name}"
 
   # Same deterministic name bootstrap/main.tf gives the shared state bucket —
-  # DocLens.Lambda.Template's "processing" module writes its own state into
+  # DocLens.Backend's "processing" module writes its own state into
   # this same bucket under a different key (see README's cross-repo section).
   state_bucket = "doclens-terraform-state-${data.aws_caller_identity.current.account_id}"
 }
 
 data "aws_caller_identity" "current" {}
 
-# Reads DocLens.Lambda.Template's "processing" module state for the one
+# Reads DocLens.Backend's "processing" module state for the one
 # value edge/cloudfront.tf needs as a custom origin: the API Gateway invoke
 # URL. This is the only cross-repo dependency in this direction — everything
 # else (document_bucket_arn, aurora_cluster_arn, user_pool_*) flows the other
-# way, from this repo's outputs.tf into DocLens.Lambda.Template's own
+# way, from this repo's outputs.tf into DocLens.Backend's own
 # terraform_remote_state read. See README.md "Cross-repo wiring".
 data "terraform_remote_state" "lambda" {
   backend = "s3"
@@ -114,14 +114,14 @@ module "documents" {
 }
 
 module "knowledge_base" {
-  source              = "./modules/knowledge_base"
-  environment         = var.environment
-  document_bucket_arn = module.documents.bucket_arn
-  aurora_cluster_arn  = module.data.cluster_arn
-  aurora_secret_arn   = module.data.master_user_secret_arn
-  database_name       = module.data.database_name
-  embedding_model_id  = var.embedding_model_id
-  kms_key_arn         = module.kms.key_arn
+  source               = "./modules/knowledge_base"
+  environment          = var.environment
+  kb_source_bucket_arn = module.documents.kb_source_bucket_arn
+  aurora_cluster_arn   = module.data.cluster_arn
+  aurora_secret_arn    = module.data.master_user_secret_arn
+  database_name        = module.data.database_name
+  embedding_model_id   = var.embedding_model_id
+  kms_key_arn          = module.kms.key_arn
 }
 
 module "edge" {

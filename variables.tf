@@ -32,7 +32,7 @@ variable "enable_custom_domain" {
 }
 
 variable "embedding_model_id" {
-  description = "Bedrock embedding model for the Knowledge Base (ADR-001). Must match the value DocLens.Lambda.Template's processing module uses to build documents — see README.md \"Cross-repo wiring\"."
+  description = "Bedrock embedding model for the Knowledge Base (ADR-001). Must match the value DocLens.Backend's processing module uses to build documents — see README.md \"Cross-repo wiring\"."
   type        = string
   default     = "amazon.titan-embed-text-v2:0"
 }

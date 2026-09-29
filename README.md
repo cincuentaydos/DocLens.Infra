@@ -8,7 +8,7 @@ This repo owns everything that isn't specific to one application's deploy
 cadence: identity, data, document storage, the AI knowledge base, and the
 CloudFront/WAF/DNS entry point. The backend's own compute (API Lambda,
 Processor Lambda, OCR result Lambda, API Gateway, SQS) lives in
-[`DocLens.Lambda.Template/infra/terraform`](../DocLens.Lambda.Template/infra/terraform)
+[`DocLens.Backend/infra/terraform`](../DocLens.Backend/infra/terraform)
 instead — see "Cross-repo wiring" below for why, and how the two are
 connected.
 
@@ -17,7 +17,7 @@ connected.
 ```
 bootstrap/     # one-time, local state — creates the S3 bucket + DynamoDB table
                # used as the remote backend for THIS repo, governance/, and
-               # DocLens.Lambda.Template's infra/terraform
+               # DocLens.Backend's infra/terraform
 governance/    # separate state — CloudTrail, Config, budgets, IAM boundaries
                # (see governance/README.md — not yet implemented)
 main.tf        # root module — wires the modules below together
@@ -39,7 +39,7 @@ modules/
 
 `modules/edge`'s CloudFront distribution proxies `/api/*` straight to API
 Gateway (ADR-009 — CloudFront is the single app entry point), so it needs
-the API's invoke URL. That URL is created by `DocLens.Lambda.Template`'s
+the API's invoke URL. That URL is created by `DocLens.Backend`'s
 `processing` module, in a different repo and a different Terraform state.
 Rather than colocate all modules in one root (which would tie a backend
 code deploy to this repo, and vice versa), the two states read each other's
@@ -63,7 +63,7 @@ since each direction needs the other's state to already exist:
      -target=module.network -target=module.auth -target=module.data \
      -target=module.documents -target=module.knowledge_base
    ```
-3. Apply `DocLens.Lambda.Template/infra/terraform` (its `processing` module
+3. Apply `DocLens.Backend/infra/terraform` (its `processing` module
    can now read this repo's outputs).
 4. Apply this repo's root module again, with no `-target` — `module.edge`
    can now read `processing`'s `api_endpoint`.

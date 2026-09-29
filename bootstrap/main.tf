@@ -3,7 +3,7 @@
 # This config uses LOCAL state on purpose — it creates the S3 bucket and
 # DynamoDB lock table that every other Terraform root in the DocLens
 # organization depends on (this repo's root module, this repo's governance/,
-# and DocLens.Lambda.Template's infra/terraform/), so it cannot itself
+# and DocLens.Backend's infra/terraform/), so it cannot itself
 # depend on that backend (chicken-and-egg). See README.md "Cross-repo
 # wiring" for the full state layout.
 #

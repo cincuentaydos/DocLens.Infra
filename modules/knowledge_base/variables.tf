@@ -2,8 +2,9 @@ variable "environment" {
   type = string
 }
 
-variable "document_bucket_arn" {
-  type = string
+variable "kb_source_bucket_arn" {
+  description = "ARN of doclens-kb-source-{env} — the redacted-content bucket (ADR-014). Never pass the original doclens-documents-{env} bucket here; that's the whole point of this variable's name."
+  type        = string
 }
 
 variable "aurora_cluster_arn" {
