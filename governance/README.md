@@ -10,12 +10,18 @@ roles.
 
 ## Implemented
 
-- **`doclens-developers` IAM group** — `AdministratorAccess` plus two
+- **`doclens-developers` IAM group** — `AdministratorAccess` plus
   explicit-Deny guardrails (always win over any Allow, including
-  AdministratorAccess): developers can't create/modify IAM identities or
-  policies (the privilege-escalation vectors), and can't touch
-  billing/account-closure actions. A third Deny locks a session down to
-  self-service MFA/password management whenever MFA isn't present on it.
+  AdministratorAccess):
+  - can't create/modify IAM identities, policies or permissions boundaries
+    (the privilege-escalation vectors);
+  - can manage access keys, console password, MFA and other credentials
+    only on **their own** user — not on anyone else's (e.g. the admin's);
+  - can only `iam:PassRole` the app stacks' own `doclens-*` roles (and
+    never the `doclens-github-actions-*` CI roles);
+  - can't touch billing/account-closure actions;
+  - a session without MFA is locked down to self-service MFA/password
+    management.
 - **Developer IAM users** (`main.tf`'s `aws_iam_user.developers`, usernames
   in `variables.tf`) — identity and group membership only. Login profile /
   access keys are deliberately NOT managed here (would put a password or
@@ -23,6 +29,9 @@ roles.
   person via the console, the same flow used for the first admin user.
 
 ## Not yet implemented
+
+Implementation plan: DocLens.Docs → `docs/governance-plan.md`
+("Plan de Gobernanza" in the docs site).
 
 - AWS CloudTrail — account-level trail, log file validation, delivery to a
   dedicated S3 bucket.

@@ -67,17 +67,19 @@ resource "aws_iam_group_policy" "developers_guardrail" {
       {
         # The classic IAM privilege-escalation vectors: creating a new
         # identity, attaching/writing a policy, creating a role with a
-        # favorable trust policy. Access-key management is intentionally
-        # NOT in this list — scoping it to "own key only" needs resource
-        # conditions that are easy to get subtly wrong, and access keys
-        # alone don't grant new permissions the way a policy/role does.
+        # favorable trust policy, stripping a permissions boundary.
+        # Credentials on *other* users (another route to the same place —
+        # e.g. a new access key or console password for the admin user)
+        # are covered by DenyCredentialsOnOtherUsers below.
         Sid    = "DenyIamPrivilegeEscalation"
         Effect = "Deny"
         Action = [
           "iam:CreateUser",
           "iam:DeleteUser",
+          "iam:UpdateUser",
           "iam:CreateGroup",
           "iam:DeleteGroup",
+          "iam:UpdateGroup",
           "iam:AddUserToGroup",
           "iam:RemoveUserFromGroup",
           "iam:CreateRole",
@@ -99,9 +101,68 @@ resource "aws_iam_group_policy" "developers_guardrail" {
           "iam:AttachRolePolicy",
           "iam:DetachRolePolicy",
           "iam:PutRolePolicy",
-          "iam:DeleteRolePolicy"
+          "iam:DeleteRolePolicy",
+          "iam:PutUserPermissionsBoundary",
+          "iam:DeleteUserPermissionsBoundary",
+          "iam:PutRolePermissionsBoundary",
+          "iam:DeleteRolePermissionsBoundary"
         ]
         Resource = "*"
+      },
+      {
+        # Self-service only: a developer can manage their own access keys,
+        # console password and MFA, but not anyone else's. Without this,
+        # AdministratorAccess lets them mint an access key or reset the
+        # console password of the admin user (full takeover), or deactivate
+        # another user's MFA — the last one even from a session without MFA,
+        # since the MFA actions are exempt from DenyAllExceptSelfServiceWithoutMfa.
+        # $${aws:username} is escaped so Terraform leaves the IAM policy
+        # variable for AWS to resolve per request.
+        Sid    = "DenyCredentialsOnOtherUsers"
+        Effect = "Deny"
+        Action = [
+          "iam:CreateAccessKey",
+          "iam:UpdateAccessKey",
+          "iam:DeleteAccessKey",
+          "iam:CreateLoginProfile",
+          "iam:UpdateLoginProfile",
+          "iam:DeleteLoginProfile",
+          "iam:EnableMFADevice",
+          "iam:DeactivateMFADevice",
+          "iam:ResyncMFADevice",
+          "iam:CreateServiceSpecificCredential",
+          "iam:UpdateServiceSpecificCredential",
+          "iam:ResetServiceSpecificCredential",
+          "iam:DeleteServiceSpecificCredential",
+          "iam:UploadSSHPublicKey",
+          "iam:UpdateSSHPublicKey",
+          "iam:DeleteSSHPublicKey",
+          "iam:UploadSigningCertificate",
+          "iam:UpdateSigningCertificate",
+          "iam:DeleteSigningCertificate"
+        ]
+        NotResource = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:user/$${aws:username}"
+      },
+      {
+        # Passing a role to a service (Lambda, EC2, ECS, ...) runs code with
+        # that role's permissions, so an unrestricted PassRole would let a
+        # developer borrow any role more powerful than their own. Limited to
+        # the app stacks' own roles (all named doclens-*, in this repo and
+        # DocLens.Backend's processing module).
+        Sid         = "DenyPassRoleOutsideApp"
+        Effect      = "Deny"
+        Action      = "iam:PassRole"
+        NotResource = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/doclens-*"
+      },
+      {
+        # doclens-* above also matches the GitHub Actions deploy roles below.
+        # They only trust GitHub's OIDC provider, so no service could assume
+        # them anyway — denied explicitly so that stays true if a trust
+        # policy ever changes.
+        Sid      = "DenyPassRoleCiRoles"
+        Effect   = "Deny"
+        Action   = "iam:PassRole"
+        Resource = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/doclens-github-actions-*"
       },
       {
         Sid    = "DenyBillingAndAccount"
