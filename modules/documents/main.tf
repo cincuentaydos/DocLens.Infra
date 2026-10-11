@@ -38,7 +38,11 @@ resource "aws_s3_bucket_public_access_block" "documents" {
   restrict_public_buckets = true
 }
 
+# Skipped while no origin is known yet (first deploy without a custom
+# domain); browser uploads need it, server-side calls don't.
 resource "aws_s3_bucket_cors_configuration" "documents" {
+  count = length(var.frontend_origins) > 0 ? 1 : 0
+
   bucket = aws_s3_bucket.documents.id
 
   cors_rule {
@@ -47,6 +51,11 @@ resource "aws_s3_bucket_cors_configuration" "documents" {
     allowed_headers = ["Content-Type"]
     max_age_seconds = 3000
   }
+}
+
+moved {
+  from = aws_s3_bucket_cors_configuration.documents
+  to   = aws_s3_bucket_cors_configuration.documents[0]
 }
 
 resource "aws_s3_bucket_policy" "enforce_ssl" {

@@ -295,11 +295,23 @@ resource "aws_iam_role" "github_actions_lambda_deploy_sbx" {
       Principal = { Federated = aws_iam_openid_connect_provider.github_actions.arn }
       Action    = "sts:AssumeRoleWithWebIdentity"
       Condition = {
+        # Only the job that targets the GitHub "sbx" environment. cd.yml
+        # declares `environment:`, so GitHub issues an environment-scoped
+        # subject ("...:environment:sbx") instead of a ref-scoped one —
+        # a "ref:refs/heads/development" condition would never match. The
+        # branch restriction belongs in the environment's deployment branch
+        # policy (Settings → Environments → sbx → development only).
+        #
+        # Two subject shapes are accepted: the classic name-based one and
+        # GitHub's immutable-subject format (owner/repo IDs), which GitHub
+        # reports as enabled for this repo (actions/oidc/customization/sub:
+        # use_immutable_subject = true).
         StringEquals = {
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-        }
-        StringLike = {
-          "token.actions.githubusercontent.com:sub" = "repo:${var.github_org}/DocLens.Backend:*"
+          "token.actions.githubusercontent.com:sub" = [
+            "repo:${var.github_org}/DocLens.Backend:environment:sbx",
+            "repo:${var.github_org}@${var.github_org_id}/DocLens.Backend@${var.backend_repo_id}:environment:sbx"
+          ]
         }
       }
     }]
@@ -322,11 +334,13 @@ resource "aws_iam_role_policy" "github_actions_lambda_deploy_sbx" {
         Effect = "Allow"
         Action = ["lambda:UpdateFunctionCode", "lambda:GetFunction"]
         Resource = [
+          # Exactly the three functions DocLens.Backend's infra/terraform
+          # outputs (and .github/workflows/cd.yml updates). Add new ARNs
+          # here only once the matching output exists in that repo's state,
+          # or this root fails to plan.
           data.terraform_remote_state.lambda_sbx.outputs.api_lambda_arn,
-          data.terraform_remote_state.lambda_sbx.outputs.extraction_worker_lambda_arn,
-          data.terraform_remote_state.lambda_sbx.outputs.textract_bridge_lambda_arn,
-          data.terraform_remote_state.lambda_sbx.outputs.review_worker_lambda_arn,
-          data.terraform_remote_state.lambda_sbx.outputs.sync_worker_lambda_arn
+          data.terraform_remote_state.lambda_sbx.outputs.processor_lambda_arn,
+          data.terraform_remote_state.lambda_sbx.outputs.ocr_result_lambda_arn
         ]
       },
       {
@@ -340,27 +354,6 @@ resource "aws_iam_role_policy" "github_actions_lambda_deploy_sbx" {
         Effect   = "Allow"
         Action   = ["s3:PutObject", "s3:GetObject"]
         Resource = "${data.terraform_remote_state.lambda_sbx.outputs.artifacts_bucket_arn}/ci/*"
-      },
-      {
-        # DocLens.Backend/migrations/run-migrations.sh, run as a cd.yml step
-        # before the Lambda code deploy — same RDS Data API access pattern
-        # the Lambdas themselves use (ADR-008, no VPC networking).
-        Sid    = "RunMigrations"
-        Effect = "Allow"
-        Action = [
-          "rds-data:ExecuteStatement",
-          "rds-data:BatchExecuteStatement",
-          "rds-data:BeginTransaction",
-          "rds-data:CommitTransaction",
-          "rds-data:RollbackTransaction"
-        ]
-        Resource = data.terraform_remote_state.infra_sbx.outputs.aurora_cluster_arn
-      },
-      {
-        Sid      = "RunMigrationsSecret"
-        Effect   = "Allow"
-        Action   = ["secretsmanager:GetSecretValue"]
-        Resource = data.terraform_remote_state.infra_sbx.outputs.aurora_secret_arn
       }
     ]
   })
@@ -376,15 +369,13 @@ resource "aws_iam_role" "github_actions_web_deploy_sbx" {
       Principal = { Federated = aws_iam_openid_connect_provider.github_actions.arn }
       Action    = "sts:AssumeRoleWithWebIdentity"
       Condition = {
+        # Same reasoning as the Backend role above: DocLens.Web.Template's
+        # cd.yml deploys through the "sbx" GitHub environment, so the subject
+        # is environment-scoped. Restrict that environment to `main` in the
+        # repo settings to pin deploys to the main branch.
         StringEquals = {
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-        }
-        StringLike = {
-          # Any ref (branch/tag/PR) on this specific repo. Tighten to
-          # "repo:${var.github_org}/DocLens.Web.Template:ref:refs/heads/main"
-          # once the deploy branch strategy is settled and PR-triggered
-          # deploys are no longer wanted.
-          "token.actions.githubusercontent.com:sub" = "repo:${var.github_org}/DocLens.Web.Template:*"
+          "token.actions.githubusercontent.com:sub" = "repo:${var.github_org}/DocLens.Web.Template:environment:sbx"
         }
       }
     }]

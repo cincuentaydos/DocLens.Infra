@@ -1,54 +1,70 @@
 # Governance
 
-Account-level guardrails, kept as a separate Terraform root (own state, own
-apply cadence) from the application stack in `../main.tf` — these resources
-change rarely, are touched by fewer people, and must never block or be
-coupled to an app deploy.
+Barreras de seguridad a nivel de cuenta, en una raíz de Terraform separada
+(estado propio, ritmo de `apply` propio) del stack de aplicación de `../main.tf`:
+estos recursos cambian poco, los toca menos gente y nunca deben bloquear ni
+acoplarse a un despliegue de la aplicación.
 
-Single AWS account for V1 — no AWS Organizations, no SCPs, no cross-account
-roles.
+Una única cuenta de AWS para la V1: sin AWS Organizations, sin SCPs, sin roles
+entre cuentas.
 
-## Implemented
+## Implementado
 
-- **`doclens-developers` IAM group** — `AdministratorAccess` plus
-  explicit-Deny guardrails (always win over any Allow, including
-  AdministratorAccess):
-  - can't create/modify IAM identities, policies or permissions boundaries
-    (the privilege-escalation vectors);
-  - can manage access keys, console password, MFA and other credentials
-    only on **their own** user — not on anyone else's (e.g. the admin's);
-  - can only `iam:PassRole` the app stacks' own `doclens-*` roles (and
-    never the `doclens-github-actions-*` CI roles);
-  - can't touch billing/account-closure actions;
-  - a session without MFA is locked down to self-service MFA/password
-    management.
-- **Developer IAM users** (`main.tf`'s `aws_iam_user.developers`, usernames
-  in `variables.tf`) — identity and group membership only. Login profile /
-  access keys are deliberately NOT managed here (would put a password or
-  secret key into Terraform state); an admin issues those manually per
-  person via the console, the same flow used for the first admin user.
+- **Grupo IAM `doclens-developers`**: `AdministratorAccess` más denegaciones
+  explícitas (siempre ganan a cualquier Allow, incluido AdministratorAccess):
+  - no pueden crear/modificar identidades, políticas ni *permissions boundaries*
+    de IAM (los vectores de escalada de privilegios);
+  - solo pueden gestionar claves de acceso, contraseña de consola, MFA y demás
+    credenciales de **su propio** usuario, no las de otros (p. ej. el admin);
+  - solo pueden hacer `iam:PassRole` sobre los roles `doclens-*` de la
+    aplicación (y nunca sobre los roles de CI `doclens-github-actions-*`);
+  - no pueden tocar facturación ni el cierre de la cuenta;
+  - una sesión sin MFA queda limitada a la autogestión de MFA/contraseña.
+- **Usuarios IAM de desarrolladores** (`aws_iam_user.developers` en `main.tf`,
+  nombres en `variables.tf`): solo identidad y pertenencia al grupo. El perfil
+  de acceso y las claves **no** se gestionan aquí (pondrían una contraseña o una
+  clave secreta en el estado de Terraform); un administrador las emite a mano
+  desde la consola.
+- **Proveedor OIDC de GitHub Actions** y roles de despliegue para sbx:
+  - `doclens-github-actions-lambda-deploy-sbx` (DocLens.Backend):
+    `lambda:UpdateFunctionCode`/`GetFunction` sobre las tres Lambdas
+    (`api`, `processor`, `ocr_result`) y `s3:PutObject`/`GetObject` sobre
+    `ci/*` del bucket de artefactos.
+  - `doclens-github-actions-web-deploy-sbx` (DocLens.Web.Template): despliegue
+    al bucket del frontend e invalidación de CloudFront.
 
-## Not yet implemented
+  Ambos roles solo confían en tokens con `sub` del **entorno de GitHub `sbx`**
+  (`repo:<org>/<repo>:environment:sbx`). Los workflows de CD declaran
+  `environment:`, por lo que GitHub emite un `sub` por entorno y no por rama: una
+  condición `ref:refs/heads/...` nunca coincidiría. Para limitar los despliegues
+  a una rama hay que configurar la **regla de ramas de despliegue** del entorno
+  `sbx` en GitHub (Settings → Environments → sbx): `development` en
+  DocLens.Backend y `main` en DocLens.Web.Template. Para DocLens.Backend también
+  se acepta el formato de `sub` inmutable de GitHub (con IDs de organización y
+  repositorio, variables `github_org_id` y `backend_repo_id`), que GitHub indica
+  como activo en ese repositorio.
 
-Implementation plan: DocLens.Docs → `docs/governance-plan.md`
-("Plan de Gobernanza" in the docs site).
+## Sin implementar
 
-- AWS CloudTrail — account-level trail, log file validation, delivery to a
-  dedicated S3 bucket.
-- AWS Config — recorder + delivery channel, with managed rules relevant to
-  the RGPD/audit requirements in the redefinition doc (e.g. S3 encryption,
-  public-access checks).
-- AWS Budgets — cost alarms per environment (currently set up manually in
-  the console).
+Plan de implementación: DocLens.Docs → `docs/governance-plan.md`
+("Plan de Gobernanza" en el sitio de documentación).
 
-## One-time setup
+- AWS CloudTrail: trail de cuenta, validación de ficheros de log, entrega a un
+  bucket S3 dedicado.
+- AWS Config: grabador + canal de entrega, con reglas gestionadas relevantes para
+  los requisitos de RGPD/auditoría (p. ej. cifrado de S3, acceso público).
+- AWS Budgets: alarmas de coste por entorno (hoy configuradas a mano en la consola).
+- Roles de despliegue para `prod`.
 
-Same pattern as `../bootstrap/`, once `../bootstrap/` has been applied:
+## Configuración inicial
+
+Mismo patrón que `../bootstrap/`, una vez aplicado `../bootstrap/` y después de
+que existan los estados `infra/sbx` y `lambda-processing/sbx` (este módulo los lee):
 
 ```bash
 cd governance
 terraform init \
-  -backend-config="bucket=<state_bucket from ../bootstrap output>" \
+  -backend-config="bucket=<state_bucket de ../bootstrap>" \
   -backend-config="key=governance/terraform.tfstate" \
   -backend-config="region=eu-west-1" \
   -backend-config="dynamodb_table=doclens-terraform-locks" \
