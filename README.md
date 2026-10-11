@@ -71,7 +71,9 @@ y de la variable `frontend_origins`. Así el primer `apply` sin `edge` funciona.
    ```
 3. Ejecutar las **migraciones SQL** (ver `migrations/README.md`). Son necesarias
    antes de la Knowledge Base (tabla `kb.embeddings`) y del backend (tablas
-   `documentos`/`documento_versiones`).
+   `documents`/`document_versions`). Si el entorno ya tiene tablas creadas a
+   mano con nombres en español, ejecutar antes
+   `migrations/optional/rename_spanish_tables.sql`.
 4. Aplicar la Knowledge Base:
    ```bash
    terraform apply -var-file=envs/sbx.tfvars -target=module.knowledge_base

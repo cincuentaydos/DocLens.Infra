@@ -7,25 +7,35 @@ de crear el clúster (`module.data`) y **antes** de la Knowledge Base
 | Fichero                          | Contenido                                                                 |
 |----------------------------------|---------------------------------------------------------------------------|
 | `001_extensions_and_schemas.sql` | Extensión `vector` (pgvector) y esquema `kb` (ADR-008).                   |
-| `002_documentos.sql`             | Tablas `documentos` y `documento_versiones` usadas por DocLens.Backend.   |
+| `002_documents.sql`              | Tablas `documents` y `document_versions` usadas por DocLens.Backend.      |
 | `003_kb_embeddings.sql`          | Tabla `kb.embeddings` de la Knowledge Base + índices HNSW y de texto.     |
 
 ## Modelo de datos
 
-- `documentos`: un documento por fila, con `empresa_id` (el claim
-  `custom:tenantId` de Cognito) y `latest_version`. El backend incrementa
-  `latest_version` de forma atómica dentro de una transacción del Data API,
-  siempre filtrando por `empresa_id`.
-- `documento_versiones`: una fila por versión subida. `s3_key` sigue la
-  convención `{empresa_id}/documents/{documento_id}/v{n}.{ext}` y es única.
-  `estado` recorre `PENDING` (URL prefirmada emitida) → `CLEAN` (GuardDuty sin
-  amenazas, lo marca la Lambda Processor) → `PROCESSED`; `REJECTED` queda
-  reservado para la ruta de amenazas, aún no conectada (ADR-011).
+Nomenclatura: la estructura (tablas, columnas, restricciones, índices) y los
+valores de estado del sistema van en inglés; el contenido de negocio (texto
+extraído, tipos de documento como `contrato`) va en español como dato. Ver el
+glosario `docs/glosario.md` de DocLens.Backend.
+
+- `documents`: un documento por fila, con `tenant_id` (el claim
+  `custom:tenantId` de Cognito), `latest_version`, `created_at` y
+  `updated_at`. El backend incrementa `latest_version` de forma atómica dentro
+  de una transacción del Data API, siempre filtrando por `tenant_id`.
+- `document_versions`: una fila por versión subida (`document_id`,
+  `version_number`, `s3_key`, `content_type`, `status`). `s3_key` sigue la
+  convención `{tenant_id}/documents/{document_id}/v{version_number}.{ext}` y es
+  única. `status` recorre `PENDING` (URL prefirmada emitida) → `CLEAN`
+  (GuardDuty sin amenazas, lo marca la Lambda Processor) → `PROCESSED`;
+  `REJECTED` queda reservado para la ruta de amenazas, aún no conectada
+  (ADR-011). Las restricciones tienen nombre explícito
+  (`document_versions_status_check`, `document_versions_s3_key_uq`…).
 - `kb.embeddings`: almacén vectorial de Bedrock. Las columnas coinciden con el
   `field_mapping` de `modules/knowledge_base` (`id`, `embedding`, `chunk_texto`,
   `metadata`). `vector(1024)` corresponde a la dimensión por defecto de
   `amazon.titan-embed-text-v2:0`; si se cambia el modelo hay que cambiar la
-  dimensión.
+  dimensión. Sus nombres (`chunk_texto`) no siguen todavía la norma: la
+  Knowledge Base de sbx ya existe con ellos y cambiarlos obliga a recrearla.
+  Queda como decisión pendiente.
 
 ## Cómo aplicarlas
 
@@ -52,6 +62,32 @@ migraciones no deben contener cuerpos con `$$` (funciones o bloques `DO`).
 Las migraciones son idempotentes (`IF NOT EXISTS`) y se han probado en
 PostgreSQL 17 + pgvector 0.8.0 en local; Aurora usa PostgreSQL 16.10
 (`modules/data`).
+
+## Entornos con tablas en español creadas a mano
+
+Los ADR-007/008 describían las tablas como `documentos` y
+`documento_versiones` (`empresa_id`, `version_numero`, `estado`, `creado_en`,
+`actualizado_en`), y el backend las usaba antes de que existieran estas
+migraciones. Si un entorno (p. ej. sbx) ya tiene esas tablas creadas a mano,
+`002_documents.sql` crearía tablas nuevas y vacías al lado: **antes de
+`apply.py` hay que renombrarlas** con
+`optional/rename_spanish_tables.sql`. Ese fichero:
+
+- no lo ejecuta `apply.py` (solo lee `NNN_*.sql` de esta carpeta);
+- es idempotente y está protegido con comprobaciones de existencia: no hace
+  nada si las tablas en español no existen o ya se renombraron;
+- conserva los datos y no traduce los valores de `status` (el backend siempre
+  escribió `PENDING`/`CLEAN`/…);
+- es un único bloque `DO`, así que se puede enviar tal cual por el Data API:
+
+```bash
+aws rds-data execute-statement --resource-arn <cluster-arn> --secret-arn <secret-arn> \
+  --database doclens --sql "$(cat migrations/optional/rename_spanish_tables.sql)"
+```
+
+Comprobar primero si existen: `SELECT to_regclass('public.documentos');`. Si
+la tabla real tiene columnas distintas de las previstas, revisarlas antes con
+`\d documento_versiones`; las columnas no listadas en el script no se tocan.
 
 ## Añadir una migración
 
