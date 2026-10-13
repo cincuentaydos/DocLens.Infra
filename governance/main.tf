@@ -305,6 +305,19 @@ resource "aws_iam_role_policy" "github_actions_lambda_deploy_sbx" {
         Effect   = "Allow"
         Action   = ["secretsmanager:GetSecretValue"]
         Resource = data.terraform_remote_state.infra_sbx.outputs.aurora_secret_arn
+      },
+      {
+        # The RDS-managed master secret is encrypted with the app-data CMK
+        # (modules/data's master_user_secret_kms_key_id), so GetSecretValue
+        # alone fails with "Access to KMS is not allowed". Scoped to
+        # Decrypt via Secrets Manager only — not a general use of the key.
+        Sid      = "RunMigrationsSecretKms"
+        Effect   = "Allow"
+        Action   = ["kms:Decrypt"]
+        Resource = data.terraform_remote_state.infra_sbx.outputs.kms_key_arn
+        Condition = {
+          StringEquals = { "kms:ViaService" = "secretsmanager.eu-west-1.amazonaws.com" }
+        }
       }
     ]
   })
