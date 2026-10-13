@@ -238,7 +238,12 @@ resource "aws_iam_role" "github_actions_lambda_deploy_sbx" {
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
         }
         StringLike = {
-          "token.actions.githubusercontent.com:sub" = "repo:${var.github_org}/DocLens.Backend:*"
+          # Both sub formats: the legacy repo:{org}/{repo} and the
+          # immutable-ID one GitHub sends now (see variables.tf).
+          "token.actions.githubusercontent.com:sub" = [
+            "repo:${var.github_org}/DocLens.Backend:*",
+            "repo:${var.github_org}@${var.github_org_id}/DocLens.Backend@${var.github_repo_ids["DocLens.Backend"]}:*",
+          ]
         }
       }
     }]
@@ -323,7 +328,10 @@ resource "aws_iam_role" "github_actions_web_deploy_sbx" {
           # "repo:${var.github_org}/DocLens.Web.Template:ref:refs/heads/main"
           # once the deploy branch strategy is settled and PR-triggered
           # deploys are no longer wanted.
-          "token.actions.githubusercontent.com:sub" = "repo:${var.github_org}/DocLens.Web.Template:*"
+          "token.actions.githubusercontent.com:sub" = [
+            "repo:${var.github_org}/DocLens.Web.Template:*",
+            "repo:${var.github_org}@${var.github_org_id}/DocLens.Web.Template@${var.github_repo_ids["DocLens.Web.Template"]}:*",
+          ]
         }
       }
     }]
