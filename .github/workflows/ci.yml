@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fmt:
+    name: Terraform fmt
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Format check
+        run: terraform fmt -check -recursive
+
+  validate:
+    name: Terraform validate (${{ matrix.root }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        root: [".", "bootstrap", "governance"]
+    defaults:
+      run:
+        working-directory: ${{ matrix.root }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Init (no backend)
+        # No AWS credentials in CI: -backend=false skips the S3 state backend;
+        # validate never reads the terraform_remote_state data sources.
+        run: terraform init -backend=false -input=false
+
+      - name: Validate
+        run: terraform validate
+
+  migrations:
+    name: Migrations dry run
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Parse migrations
+        run: python3 migrations/apply.py --cluster-arn dry-run --secret-arn dry-run --dry-run

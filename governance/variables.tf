@@ -10,23 +10,16 @@ variable "github_org" {
   default     = "cincuentaydos"
 }
 
-# GitHub now sends the OIDC `sub` claim with immutable IDs
-# (repo:{org}@{org_id}/{repo}@{repo_id}:...) — pinning them means a deleted
-# and re-created org/repo with the same name can't assume these roles.
-# Look them up with: curl https://api.github.com/repos/{org}/{repo} (.owner.id / .id)
 variable "github_org_id" {
-  description = "Immutable numeric ID of the github_org owner."
+  description = "Numeric ID of the GitHub org/user above. Used by GitHub's immutable OIDC subject format (repo:<org>@<org_id>/<repo>@<repo_id>:...)."
   type        = string
   default     = "290475429"
 }
 
-variable "github_repo_ids" {
-  description = "Immutable numeric IDs of the repos trusted by the GitHub Actions deploy roles, keyed by repo name."
-  type        = map(string)
-  default = {
-    "DocLens.Backend"      = "1258610338"
-    "DocLens.Web.Template" = "1258611060"
-  }
+variable "backend_repo_id" {
+  description = "Numeric ID of the DocLens.Backend repository (immutable OIDC subject format, see github_org_id)."
+  type        = string
+  default     = "1258610338"
 }
 
 variable "developer_usernames" {

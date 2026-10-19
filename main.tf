@@ -58,6 +58,14 @@ locals {
   # DocLens.Backend's "processing" module writes its own state into
   # this same bucket under a different key (see README's cross-repo section).
   state_bucket = "doclens-terraform-state-${data.aws_caller_identity.current.account_id}"
+
+  # Custom domain known up front -> derive it. Without one, the CloudFront
+  # *.cloudfront.net domain only exists after edge is applied, so it is
+  # passed in through var.frontend_origins (see envs/*.tfvars).
+  document_cors_origins = distinct(concat(
+    var.enable_custom_domain ? ["https://${local.site_fqdn}"] : [],
+    var.frontend_origins
+  ))
 }
 
 data "aws_caller_identity" "current" {}
@@ -105,12 +113,12 @@ module "documents" {
   source      = "./modules/documents"
   environment = var.environment
   # Must match wherever the frontend is actually served from, for the
-  # presigned-PUT CORS check (ADR-005) — the real fqdn once a domain is
-  # attached, CloudFront's own default domain until then (enable_custom_domain).
-  frontend_origins = [
-    var.enable_custom_domain ? "https://${local.site_fqdn}" : "https://${module.edge.cloudfront_domain_name}"
-  ]
-  kms_key_arn = module.kms.key_arn
+  # presigned-PUT CORS check (ADR-005). Deliberately NOT derived from
+  # module.edge: that would make documents depend on edge, which needs
+  # DocLens.Backend's state, which needs this module's outputs — the
+  # first-deploy cycle. See local.document_cors_origins.
+  frontend_origins = local.document_cors_origins
+  kms_key_arn      = module.kms.key_arn
 }
 
 module "knowledge_base" {

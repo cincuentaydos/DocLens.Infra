@@ -67,17 +67,19 @@ resource "aws_iam_group_policy" "developers_guardrail" {
       {
         # The classic IAM privilege-escalation vectors: creating a new
         # identity, attaching/writing a policy, creating a role with a
-        # favorable trust policy. Access-key management is intentionally
-        # NOT in this list — scoping it to "own key only" needs resource
-        # conditions that are easy to get subtly wrong, and access keys
-        # alone don't grant new permissions the way a policy/role does.
+        # favorable trust policy, stripping a permissions boundary.
+        # Credentials on *other* users (another route to the same place —
+        # e.g. a new access key or console password for the admin user)
+        # are covered by DenyCredentialsOnOtherUsers below.
         Sid    = "DenyIamPrivilegeEscalation"
         Effect = "Deny"
         Action = [
           "iam:CreateUser",
           "iam:DeleteUser",
+          "iam:UpdateUser",
           "iam:CreateGroup",
           "iam:DeleteGroup",
+          "iam:UpdateGroup",
           "iam:AddUserToGroup",
           "iam:RemoveUserFromGroup",
           "iam:CreateRole",
@@ -99,9 +101,68 @@ resource "aws_iam_group_policy" "developers_guardrail" {
           "iam:AttachRolePolicy",
           "iam:DetachRolePolicy",
           "iam:PutRolePolicy",
-          "iam:DeleteRolePolicy"
+          "iam:DeleteRolePolicy",
+          "iam:PutUserPermissionsBoundary",
+          "iam:DeleteUserPermissionsBoundary",
+          "iam:PutRolePermissionsBoundary",
+          "iam:DeleteRolePermissionsBoundary"
         ]
         Resource = "*"
+      },
+      {
+        # Self-service only: a developer can manage their own access keys,
+        # console password and MFA, but not anyone else's. Without this,
+        # AdministratorAccess lets them mint an access key or reset the
+        # console password of the admin user (full takeover), or deactivate
+        # another user's MFA — the last one even from a session without MFA,
+        # since the MFA actions are exempt from DenyAllExceptSelfServiceWithoutMfa.
+        # $${aws:username} is escaped so Terraform leaves the IAM policy
+        # variable for AWS to resolve per request.
+        Sid    = "DenyCredentialsOnOtherUsers"
+        Effect = "Deny"
+        Action = [
+          "iam:CreateAccessKey",
+          "iam:UpdateAccessKey",
+          "iam:DeleteAccessKey",
+          "iam:CreateLoginProfile",
+          "iam:UpdateLoginProfile",
+          "iam:DeleteLoginProfile",
+          "iam:EnableMFADevice",
+          "iam:DeactivateMFADevice",
+          "iam:ResyncMFADevice",
+          "iam:CreateServiceSpecificCredential",
+          "iam:UpdateServiceSpecificCredential",
+          "iam:ResetServiceSpecificCredential",
+          "iam:DeleteServiceSpecificCredential",
+          "iam:UploadSSHPublicKey",
+          "iam:UpdateSSHPublicKey",
+          "iam:DeleteSSHPublicKey",
+          "iam:UploadSigningCertificate",
+          "iam:UpdateSigningCertificate",
+          "iam:DeleteSigningCertificate"
+        ]
+        NotResource = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:user/$${aws:username}"
+      },
+      {
+        # Passing a role to a service (Lambda, EC2, ECS, ...) runs code with
+        # that role's permissions, so an unrestricted PassRole would let a
+        # developer borrow any role more powerful than their own. Limited to
+        # the app stacks' own roles (all named doclens-*, in this repo and
+        # DocLens.Backend's processing module).
+        Sid         = "DenyPassRoleOutsideApp"
+        Effect      = "Deny"
+        Action      = "iam:PassRole"
+        NotResource = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/doclens-*"
+      },
+      {
+        # doclens-* above also matches the GitHub Actions deploy roles below.
+        # They only trust GitHub's OIDC provider, so no service could assume
+        # them anyway — denied explicitly so that stays true if a trust
+        # policy ever changes.
+        Sid      = "DenyPassRoleCiRoles"
+        Effect   = "Deny"
+        Action   = "iam:PassRole"
+        Resource = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/doclens-github-actions-*"
       },
       {
         Sid    = "DenyBillingAndAccount"
@@ -234,15 +295,22 @@ resource "aws_iam_role" "github_actions_lambda_deploy_sbx" {
       Principal = { Federated = aws_iam_openid_connect_provider.github_actions.arn }
       Action    = "sts:AssumeRoleWithWebIdentity"
       Condition = {
+        # Only the job that targets the GitHub "sbx" environment. cd.yml
+        # declares `environment:`, so GitHub issues an environment-scoped
+        # subject ("...:environment:sbx") instead of a ref-scoped one —
+        # a "ref:refs/heads/development" condition would never match. The
+        # branch restriction belongs in the environment's deployment branch
+        # policy (Settings → Environments → sbx → development only).
+        #
+        # Two subject shapes are accepted: the classic name-based one and
+        # GitHub's immutable-subject format (owner/repo IDs), which GitHub
+        # reports as enabled for this repo (actions/oidc/customization/sub:
+        # use_immutable_subject = true).
         StringEquals = {
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-        }
-        StringLike = {
-          # Both sub formats: the legacy repo:{org}/{repo} and the
-          # immutable-ID one GitHub sends now (see variables.tf).
           "token.actions.githubusercontent.com:sub" = [
-            "repo:${var.github_org}/DocLens.Backend:*",
-            "repo:${var.github_org}@${var.github_org_id}/DocLens.Backend@${var.github_repo_ids["DocLens.Backend"]}:*",
+            "repo:${var.github_org}/DocLens.Backend:environment:sbx",
+            "repo:${var.github_org}@${var.github_org_id}/DocLens.Backend@${var.backend_repo_id}:environment:sbx"
           ]
         }
       }
@@ -266,11 +334,13 @@ resource "aws_iam_role_policy" "github_actions_lambda_deploy_sbx" {
         Effect = "Allow"
         Action = ["lambda:UpdateFunctionCode", "lambda:GetFunction"]
         Resource = [
+          # Exactly the three functions DocLens.Backend's infra/terraform
+          # outputs (and .github/workflows/cd.yml updates). Add new ARNs
+          # here only once the matching output exists in that repo's state,
+          # or this root fails to plan.
           data.terraform_remote_state.lambda_sbx.outputs.api_lambda_arn,
-          data.terraform_remote_state.lambda_sbx.outputs.extraction_worker_lambda_arn,
-          data.terraform_remote_state.lambda_sbx.outputs.textract_bridge_lambda_arn,
-          data.terraform_remote_state.lambda_sbx.outputs.review_worker_lambda_arn,
-          data.terraform_remote_state.lambda_sbx.outputs.sync_worker_lambda_arn
+          data.terraform_remote_state.lambda_sbx.outputs.processor_lambda_arn,
+          data.terraform_remote_state.lambda_sbx.outputs.ocr_result_lambda_arn
         ]
       },
       {
@@ -333,18 +403,13 @@ resource "aws_iam_role" "github_actions_web_deploy_sbx" {
       Principal = { Federated = aws_iam_openid_connect_provider.github_actions.arn }
       Action    = "sts:AssumeRoleWithWebIdentity"
       Condition = {
+        # Same reasoning as the Backend role above: DocLens.Web.Template's
+        # cd.yml deploys through the "sbx" GitHub environment, so the subject
+        # is environment-scoped. Restrict that environment to `main` in the
+        # repo settings to pin deploys to the main branch.
         StringEquals = {
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-        }
-        StringLike = {
-          # Any ref (branch/tag/PR) on this specific repo. Tighten to
-          # "repo:${var.github_org}/DocLens.Web.Template:ref:refs/heads/main"
-          # once the deploy branch strategy is settled and PR-triggered
-          # deploys are no longer wanted.
-          "token.actions.githubusercontent.com:sub" = [
-            "repo:${var.github_org}/DocLens.Web.Template:*",
-            "repo:${var.github_org}@${var.github_org_id}/DocLens.Web.Template@${var.github_repo_ids["DocLens.Web.Template"]}:*",
-          ]
+          "token.actions.githubusercontent.com:sub" = "repo:${var.github_org}/DocLens.Web.Template:environment:sbx"
         }
       }
     }]

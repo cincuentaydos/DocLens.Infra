@@ -1,126 +1,147 @@
 # DocLens.Infra
 
-Shared platform infrastructure for DocLens (Project 52), managed with
-**Terraform** (see [ADR-002](../DocLens.Docs/docs/adrs/002-iac-strategy.md)).
-Two environments: `sbx` and `prod`, single AWS account.
+Infraestructura compartida de la plataforma DocLens (Proyecto 52), gestionada con
+**Terraform** (ver [ADR-002](../DocLens.Docs/docs/adrs/002-iac-strategy.md)).
+Dos entornos, `sbx` y `prod`, en una única cuenta de AWS.
 
-This repo owns everything that isn't specific to one application's deploy
-cadence: identity, data, document storage, the AI knowledge base, and the
-CloudFront/WAF/DNS entry point. The backend's own compute (API Lambda,
-Processor Lambda, OCR result Lambda, API Gateway, SQS) lives in
-[`DocLens.Backend/infra/terraform`](../DocLens.Backend/infra/terraform)
-instead — see "Cross-repo wiring" below for why, and how the two are
-connected.
+Este repositorio contiene todo lo que no depende del ritmo de despliegue de una
+aplicación concreta: identidad, datos, almacenamiento de documentos, la Knowledge
+Base de IA y el punto de entrada CloudFront/WAF/DNS. El cómputo propio del
+backend (Lambda de API, Lambda Processor, Lambda de resultado OCR, API Gateway,
+SQS) vive en [`DocLens.Backend/infra/terraform`](https://github.com/cincuentaydos/DocLens.Backend/tree/development/infra/terraform);
+ver "Conexión entre repositorios".
 
-## Layout
+## Estructura
 
 ```
-bootstrap/     # one-time, local state — creates the S3 bucket + DynamoDB table
-               # used as the remote backend for THIS repo, governance/, and
-               # DocLens.Backend's infra/terraform
-governance/    # separate state — CloudTrail, Config, budgets, IAM boundaries
-               # (see governance/README.md — not yet implemented)
-main.tf        # root module — wires the modules below together
+bootstrap/     # una sola vez, estado local: crea el bucket S3 + la tabla DynamoDB
+               # usados como backend remoto por ESTE repo, governance/ y
+               # DocLens.Backend/infra/terraform
+governance/    # estado propio: IAM de la cuenta (grupo de desarrolladores,
+               # OIDC de GitHub Actions, roles de despliegue) — ver governance/README.md
+migrations/    # SQL de Aurora (pgvector, esquema kb, tablas de documentos) + apply.py
+main.tf        # módulo raíz — conecta los módulos siguientes
 variables.tf
 outputs.tf
 envs/
   sbx.tfvars
   prod.tfvars
 modules/
-  network/         # minimal VPC + 2 private subnets — exists only for Aurora's DB subnet group
-  auth/             # Cognito User Pool (tenantId / tipoUsuario / clienteId — see DocLens.Docs/docs/tenant-onboarding.md)
+  network/          # VPC mínima + 2 subredes privadas, solo para el DB subnet group de Aurora
+  auth/             # Cognito User Pool (tenantId / tipoUsuario / clienteId)
+  kms/              # CMK por entorno (Aurora, secreto maestro, buckets de documentos)
   data/             # Aurora PostgreSQL Serverless v2 + Data API (ADR-008)
-  documents/        # S3 document bucket + GuardDuty Malware Protection (ADR-004)
-  knowledge_base/   # Bedrock Knowledge Base on Aurora+pgvector (ADR-001/008) — best-effort, see the module's header comment
-  edge/             # Route 53 + ACM + CloudFront + WAF + frontend S3 bucket (ADR-009)
+  documents/        # bucket S3 de documentos + GuardDuty Malware Protection (ADR-004) + bucket kb-source (ADR-014)
+  knowledge_base/   # Bedrock Knowledge Base sobre Aurora+pgvector (ADR-001/008) — ver comentario de cabecera
+  edge/             # Route 53 + ACM + CloudFront + WAF + bucket del frontend (ADR-009)
 ```
 
-## Cross-repo wiring
+## Conexión entre repositorios
 
-`modules/edge`'s CloudFront distribution proxies `/api/*` straight to API
-Gateway (ADR-009 — CloudFront is the single app entry point), so it needs
-the API's invoke URL. That URL is created by `DocLens.Backend`'s
-`processing` module, in a different repo and a different Terraform state.
-Rather than colocate all modules in one root (which would tie a backend
-code deploy to this repo, and vice versa), the two states read each other's
-outputs from the same shared S3 state bucket via `terraform_remote_state`:
+El CloudFront de `modules/edge` reenvía `/api/*` directamente a API Gateway
+(ADR-009, CloudFront es el único punto de entrada), **sin modificar la ruta**: el
+backend sirve sus rutas bajo `/api`. La URL del API la crea el módulo
+`processing` de `DocLens.Backend`, en otro repositorio y otro estado. Ambos
+estados leen las salidas del otro desde el mismo bucket de estado mediante
+`terraform_remote_state`:
 
-- **This repo → Lambda.Template**: `main.tf`'s `data.terraform_remote_state.lambda`
-  reads `processing`'s `api_endpoint` output, for `module.edge`.
-- **Lambda.Template → this repo**: `processing`'s own root reads this repo's
-  `document_bucket_arn`/`document_bucket_id`, `aurora_cluster_arn`/`aurora_secret_arn`,
-  and `user_pool_client_id`/`user_pool_endpoint` outputs (see `outputs.tf`).
+- **Este repo → Backend**: `data.terraform_remote_state.lambda` en `main.tf` lee
+  `api_endpoint` para `module.edge`; `governance/` lee `api_lambda_arn`,
+  `processor_lambda_arn`, `ocr_result_lambda_arn` y `artifacts_bucket_arn` para
+  el rol de despliegue de CI.
+- **Backend → este repo**: `processing` lee `document_bucket_arn`/`document_bucket_id`,
+  `aurora_cluster_arn`/`aurora_secret_arn`, `user_pool_client_id`/`user_pool_endpoint`
+  y `kms_key_arn` (ver `outputs.tf`).
 
-Both directions read a state file; neither writes to the other's state, so
-there's no cross-repo locking. The only wrinkle is **first deploy order**,
-since each direction needs the other's state to already exist:
+Ninguno escribe en el estado del otro. Lo único delicado es el **orden del
+primer despliegue**, porque cada dirección necesita que el otro estado exista.
 
-1. Apply this repo's `bootstrap/` (once per account).
-2. Apply this repo's root module **excluding `edge`**, since `processing`'s
-   state doesn't exist yet:
+`modules/documents` ya **no depende de `modules/edge`**: los orígenes CORS del
+bucket de documentos salen del dominio propio (si `enable_custom_domain = true`)
+y de la variable `frontend_origins`. Así el primer `apply` sin `edge` funciona.
+
+### Orden del primer despliegue
+
+1. Aplicar `bootstrap/` (una vez por cuenta).
+2. Aplicar el módulo raíz **sin `edge`** (el estado de `processing` aún no existe):
    ```bash
    terraform apply -var-file=envs/sbx.tfvars \
-     -target=module.network -target=module.auth -target=module.data \
-     -target=module.documents -target=module.knowledge_base
+     -target=module.network -target=module.auth -target=module.kms \
+     -target=module.data -target=module.documents
    ```
-3. Apply `DocLens.Backend/infra/terraform` (its `processing` module
-   can now read this repo's outputs).
-4. Apply this repo's root module again, with no `-target` — `module.edge`
-   can now read `processing`'s `api_endpoint`.
+3. Ejecutar las **migraciones SQL** (ver `migrations/README.md`). Son necesarias
+   antes de la Knowledge Base (tabla `kb.embeddings`) y del backend (tablas
+   `documents`/`document_versions`). Si el entorno ya tiene tablas creadas a
+   mano con nombres en español, ejecutar antes
+   `migrations/optional/rename_spanish_tables.sql`.
+4. Aplicar la Knowledge Base:
+   ```bash
+   terraform apply -var-file=envs/sbx.tfvars -target=module.knowledge_base
+   ```
+5. Aplicar `DocLens.Backend/infra/terraform` (su módulo `processing` ya puede leer
+   las salidas de este repo).
+6. Aplicar de nuevo este módulo raíz, **sin `-target`**: `module.edge` ya puede leer
+   `api_endpoint`.
+7. Si `enable_custom_domain = false`, poner la URL de `terraform output site_url`
+   en `frontend_origins` (`envs/<env>.tfvars`) y aplicar otra vez para habilitar
+   CORS en el bucket de documentos (subidas desde el navegador).
+8. Aplicar `governance/` (roles de despliegue de CI; lee los estados anteriores).
 
-After that first bootstrap, every later `terraform apply` in either repo is
-independent — `api_endpoint` doesn't change across ordinary code deploys,
-only if the API Gateway resource itself were destroyed and recreated.
+Después del primer despliegue, cada `terraform apply` en cualquiera de los repos
+es independiente: `api_endpoint` no cambia con los despliegues normales de código.
 
-## One-time setup
+## Configuración inicial
 
-1. **Configure AWS credentials** (`aws configure`, SSO, or env vars) for the
-   account you're deploying into.
-2. **Buy a domain** (any cheap TLD works) — manual, billable, outside
-   Terraform. Only needed for `modules/edge`.
-3. **Bootstrap the state backend** (once per account):
+1. **Configurar credenciales de AWS** (`aws configure`, SSO o variables de
+   entorno) para la cuenta de destino.
+2. **Comprar un dominio** (manual, de pago, fuera de Terraform). Solo necesario
+   para `modules/edge` con `enable_custom_domain = true`.
+3. **Inicializar el backend de estado** (una vez por cuenta):
    ```bash
    cd bootstrap
    terraform init
    terraform apply
-   terraform output   # note state_bucket and lock_table
+   terraform output   # anotar state_bucket y lock_table
    ```
-4. **Fill in `envs/sbx.tfvars` / `envs/prod.tfvars`** with your `domain_name`.
-5. **Init the root module** against the bucket from step 3:
+4. **Rellenar `envs/sbx.tfvars` / `envs/prod.tfvars`** (`domain_name`,
+   `enable_custom_domain`, `frontend_origins`).
+5. **Inicializar el módulo raíz** contra el bucket del paso 3:
    ```bash
    terraform init \
-     -backend-config="bucket=<state_bucket from step 3>" \
+     -backend-config="bucket=<state_bucket del paso 3>" \
      -backend-config="key=infra/sbx/terraform.tfstate" \
      -backend-config="region=eu-west-1" \
      -backend-config="dynamodb_table=doclens-terraform-locks" \
      -backend-config="encrypt=true"
    ```
-   Use `key=infra/prod/terraform.tfstate` for the prod environment instead.
-6. **Plan, then apply** following the ordering in "Cross-repo wiring" above.
-7. **Run the one-time Aurora migration** — `CREATE EXTENSION IF NOT EXISTS vector;`
-   and the `kb` schema (ADR-008) — via the RDS Data API using the cluster
-   ARN and secret ARN from `terraform output`. Not a Terraform resource; do
-   this once per environment before the Knowledge Base module can index
-   anything.
-8. **Point your registrar at `terraform output name_servers`** if
-   `create_hosted_zone=true` (the default) and you didn't register the
-   domain directly through Route 53.
+   Para prod, `key=infra/prod/terraform.tfstate`.
+6. **Planificar y aplicar** siguiendo el orden anterior.
+7. **Apuntar el registrador a `terraform output name_servers`** si
+   `create_hosted_zone = true` y el dominio no se registró en Route 53.
 
-## Why the RDS Data API instead of Lambda-in-VPC
+## Por qué RDS Data API en lugar de Lambda dentro de la VPC
 
-Aurora Serverless v2 still requires a VPC (an RDS constraint), but with
-`enable_http_endpoint = true` both `processing`'s Lambdas and Bedrock
-Knowledge Bases reach it over the AWS API plane instead of a direct network
-connection — no NAT gateway, no VPC-attached Lambda cold-start penalty. See
-ADR-008 and `modules/network`'s header comment.
+Aurora Serverless v2 exige una VPC, pero con `enable_http_endpoint = true` tanto
+las Lambdas de `processing` como Bedrock Knowledge Bases acceden por el plano de
+API de AWS, sin conexión de red directa: sin NAT gateway y sin el arranque en
+frío de una Lambda en VPC. Ver ADR-008 y el comentario de cabecera de
+`modules/network`.
 
-## Known rough edges
+## CI
 
-- `modules/knowledge_base` uses `aws_bedrockagent_knowledge_base`/`aws_bedrockagent_data_source`
-  with an RDS-backed storage configuration — a newer resource shape that may
-  lag in the pinned `hashicorp/aws ~> 5.0` provider (see ADR-002's
-  provider-lag note). If `terraform plan` fails on this module, comment its
-  instantiation out of `main.tf`; nothing else depends on its outputs.
-- `modules/documents`' GuardDuty Malware Protection plan (`aws_guardduty_malware_protection_plan`)
-  is a best-effort reconstruction — verify the exact resource schema against
-  current AWS docs before treating it as final.
+El workflow `CI` (`.github/workflows/ci.yml`) se ejecuta en cada pull request:
+`terraform fmt -check -recursive` y `terraform init -backend=false` +
+`terraform validate` para el módulo raíz, `bootstrap/` y `governance/`.
+
+## Puntos pendientes conocidos
+
+- `modules/knowledge_base` usa `aws_bedrockagent_knowledge_base`/`aws_bedrockagent_data_source`
+  con almacenamiento RDS, que puede ir por detrás en el proveedor fijado
+  `hashicorp/aws ~> 5.0`. Si `terraform plan` falla en este módulo, comentar su
+  instanciación en `main.tf`; nada más depende de sus salidas salvo las salidas
+  raíz `knowledge_base_*`.
+- El plan de GuardDuty Malware Protection de `modules/documents` es una
+  reconstrucción aproximada: verificar el esquema del recurso con la
+  documentación actual de AWS.
+- CloudTrail, AWS Config y Budgets siguen sin implementar (ver
+  `governance/README.md`).

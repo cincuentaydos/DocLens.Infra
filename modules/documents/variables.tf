@@ -3,8 +3,9 @@ variable "environment" {
 }
 
 variable "frontend_origins" {
-  description = "Allowed CORS origins for direct browser PUT uploads (ADR-005)."
+  description = "Allowed CORS origins for direct browser PUT uploads (ADR-005). Empty skips the CORS configuration."
   type        = list(string)
+  default     = []
 }
 
 variable "kms_key_arn" {

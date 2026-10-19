@@ -31,6 +31,17 @@ variable "enable_custom_domain" {
   default     = true
 }
 
+variable "frontend_origins" {
+  description = "Extra https:// origins allowed to PUT to the document bucket via presigned URLs (CORS, ADR-005). With enable_custom_domain=true the site's own fqdn is added automatically; with false, set this to the CloudFront URL (`terraform output site_url`) after edge exists."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for o in var.frontend_origins : can(regex("^https://[^/*]+$", o))])
+    error_message = "frontend_origins entries must be bare https:// origins (no path, no wildcard)."
+  }
+}
+
 variable "embedding_model_id" {
   description = "Bedrock embedding model for the Knowledge Base (ADR-001). Must match the value DocLens.Backend's processing module uses to build documents — see README.md \"Cross-repo wiring\"."
   type        = string
