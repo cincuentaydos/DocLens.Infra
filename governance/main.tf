@@ -354,6 +354,40 @@ resource "aws_iam_role_policy" "github_actions_lambda_deploy_sbx" {
         Effect   = "Allow"
         Action   = ["s3:PutObject", "s3:GetObject"]
         Resource = "${data.terraform_remote_state.lambda_sbx.outputs.artifacts_bucket_arn}/ci/*"
+      },
+      {
+        # DocLens.Backend/migrations/run-migrations.sh, run as a cd.yml step
+        # before the Lambda code deploy — same RDS Data API access pattern
+        # the Lambdas themselves use (ADR-008, no VPC networking).
+        Sid    = "RunMigrations"
+        Effect = "Allow"
+        Action = [
+          "rds-data:ExecuteStatement",
+          "rds-data:BatchExecuteStatement",
+          "rds-data:BeginTransaction",
+          "rds-data:CommitTransaction",
+          "rds-data:RollbackTransaction"
+        ]
+        Resource = data.terraform_remote_state.infra_sbx.outputs.aurora_cluster_arn
+      },
+      {
+        Sid      = "RunMigrationsSecret"
+        Effect   = "Allow"
+        Action   = ["secretsmanager:GetSecretValue"]
+        Resource = data.terraform_remote_state.infra_sbx.outputs.aurora_secret_arn
+      },
+      {
+        # The RDS-managed master secret is encrypted with the app-data CMK
+        # (modules/data's master_user_secret_kms_key_id), so GetSecretValue
+        # alone fails with "Access to KMS is not allowed". Scoped to
+        # Decrypt via Secrets Manager only — not a general use of the key.
+        Sid      = "RunMigrationsSecretKms"
+        Effect   = "Allow"
+        Action   = ["kms:Decrypt"]
+        Resource = data.terraform_remote_state.infra_sbx.outputs.kms_key_arn
+        Condition = {
+          StringEquals = { "kms:ViaService" = "secretsmanager.eu-west-1.amazonaws.com" }
+        }
       }
     ]
   })
