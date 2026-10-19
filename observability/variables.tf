@@ -25,3 +25,13 @@ variable "alert_emails" {
   type        = set(string)
   default     = []
 }
+
+variable "guardduty_plan_id" {
+  description = "GuardDuty Malware Protection plan ID."
+  type        = string
+}
+
+variable "aurora_instance_id" {
+  description = "Aurora Serverless v2 instance identifier."
+  type        = string
+}

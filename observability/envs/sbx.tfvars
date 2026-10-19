@@ -1,3 +1,5 @@
 environment         = "sbx"
 aws_region          = "eu-west-1"
 expected_account_id = "311844029093"
+guardduty_plan_id   = "e2d04607b3bdb6f574b1"
+aurora_instance_id  = "doclens-sbx-1"
